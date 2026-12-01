@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # launch-agent [session]  — start or resume AI agent; agent type via $AMUX_AI_AGENT (default: claude)
+# tmux names a pane after its foreground argv[0], and "bash" would read as an idle shell to tssi
+[[ -z ${AMUX_LAUNCH_AGENT:-} ]] && AMUX_LAUNCH_AGENT=1 exec -a launch-agent bash "$0" "$@"
 SESSION="${1:-}"
 AGENT="${AMUX_AI_AGENT:-claude}"
 

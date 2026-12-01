@@ -12,7 +12,7 @@ amux new <tmpl> [args...]   # use specific template, pass args directly to load(
 amux rm <name> [--force]    # smart teardown via template unload(); --force skips guard
 ```
 
-`prefix+c` opens `amux new` popup. `prefix+s` opens telescope session picker.
+`prefix+c` opens `amux new` popup. `prefix+s` opens the session picker, `prefix+a` jumps to the next agent that needs you.
 
 ## Session resolution
 
@@ -68,15 +68,60 @@ Set `AMUX_AI_AGENT` to switch agents (default: `claude`).
 | `opencode` | `opencode` + send-keys `/rename` dance | `opencode --session <session>`      |
 | other      | `exec $AMUX_AI_AGENT`                  | same                                |
 
-## Telescope session picker (`prefix+s`)
+## Session picker (`prefix+s`, tssi)
 
-| Key     | Action                               |
-|---------|--------------------------------------|
-| Enter   | switch to session                    |
-| `alt+d` | `amux rm` (smart teardown + refresh) |
-| `alt+x` | vanilla kill with confirm + refresh  |
+`prefix+s` opens [tssi](https://github.com/Noino/tmux-session-swapper-improved) in a popup: the session list with the agents that need you on top, and a live preview of the selected window drawn with its real splits. It opens on the first agent that needs you, else on the current session.
 
-Opens with the currently-attached session pre-selected. Deleting a session that a client is attached to swaps that client to another session first (via `kill_session_safely` in `lib.sh`), so removing the current session never drops you out of tmux.
+| Key                                          | Action                                                                     |
+|----------------------------------------------|----------------------------------------------------------------------------|
+| typing, Backspace, `C-u`, `C-w`              | edit the filter (`C-u` clears it, `C-w` deletes a word)                    |
+| Up/Down, `C-p`/`C-n`, `C-k`/`C-j`            | move the selection                                                         |
+| Enter                                        | switch there: an agent row lands on its window and pane, a session row on the session, a split focused in the preview on that split |
+| `M-d`                                        | `amux rm` (smart teardown) in the background                               |
+| `M-D`                                        | `amux rm --force`, asks `y` first: uncommitted/unpushed work is lost       |
+| `M-x`                                        | raw `kill-session`, asks `y` first: worktrees are not cleaned up           |
+| PgUp/PgDn, wheel over the preview, End       | scroll the preview; scrolling up freezes it with history, End goes live    |
+| `M-←→↑↓`, click a split                      | focus a split of the preview; the wheel scrolls the split under the mouse  |
+| Esc, `C-c`, `C-g`                            | quit                                                                       |
+
+On an agent row `M-d`, `M-D` and `M-x` act on that agent's session. Removing the session the popup was opened from switches the client to another session first, so you never drop out of tmux. Each removal appends a `picker:<key> <action> session=<name>` line to `~/.local/state/amux/session-events.log` before it acts.
+
+`amux rm` runs in its own session, so quitting the picker or closing the popup does not stop it. While it runs the footer shows `removing <name>…` and another `M-d`/`M-D` on that session is refused. A failure shows in the footer, or, once the picker has quit, on the status line until the next key. If a refresh moves the selection to another session on its own, the next `M-d` only says so and the one after removes. The popup opens with `-EE`, so if tssi itself fails its message stays until Esc or `C-c`.
+
+`prefix+a` runs `tssi next`: it jumps to the next agent in the queue (needs you first, then finished, oldest first, wrapping round) and says "no agents need you" when the queue is empty.
+
+`install/06-tssi.sh` downloads the pinned release (`TSSI_VERSION`, checked against `TSSI_SHA256`) to `~/.local/bin/tssi`. Until one is pinned, build it in the tssi repo with `zig build -Doptimize=ReleaseSafe --prefix ~/.local`.
+
+Without `tssi` on the tmux server's `PATH`, `prefix+s` falls back to the nvim telescope picker (Enter switches, `alt+d` runs `amux rm`, which ends the session through `kill_session_safely` in `lib.sh`, and `alt+x` switches away and runs a raw `kill-session` after a confirm) and `prefix+a` only says "tssi not installed".
+
+## Agent state
+
+Claude and opencode record each agent's state on its own tmux pane through `agent-state` (`tmux/agent-state`, linked to `~/.local/bin/agent-state` by `install/06-tssi.sh`). tssi, `prefix+a` and the status bar read it.
+
+| Pane option     | Value                                                                       |
+|-----------------|-----------------------------------------------------------------------------|
+| `@agent_state`  | `working`, `needs`, `done` or `idle`; unset when no agent is known          |
+| `@agent_since`  | epoch seconds of the last state change; setting the same state keeps it     |
+| `@agent_msg`    | for `needs`: what the agent asks, on one line, at most 200 chars            |
+| `@agent_kind`   | `claude` or `opencode`                                                      |
+
+```sh
+agent-state set <working|needs|done|idle> [--kind K] [--msg TEXT]   # on $TMUX_PANE
+agent-state clear                                                    # unsets all four on $TMUX_PANE
+agent-state seen <pane-or-window-id>                                 # every done agent in that window becomes idle
+agent-state summary                                                  # recomputes @agent_summary
+```
+
+- It always exits 0 and prints nothing, so it can never fail a hook. `set` and `clear` do nothing without `$TMUX_PANE`.
+- A state only counts while the pane runs something other than a shell (`bash`, `zsh`, `fish`, `sh`, `dash`). Options left behind by an agent that exited are ignored.
+- A `done` agent becomes `idle` once its window is the active window of a session a real (non-control) client is attached to: straight away if it already is, else when one of the `after-select-window`, `after-select-pane`, `client-session-changed` and `session-window-changed` hooks in `tmux.conf` finds it so. A window change in a session nobody is attached to leaves it `done`.
+- `status-right` starts with `#{@agent_summary}`: `! 2 ✓ 1` means two agents need you and one finished without being seen. Each part only shows when its count is above zero, and the whole thing is empty when nothing needs attention.
+- The `session-closed`, `pane-exited`, `after-kill-pane` and `window-unlinked` hooks in `tmux.conf` rerun `agent-state summary`, so an agent whose pane, window or session goes away drops out of the counts at once.
+
+Who sets what:
+
+- claude: hooks in `~/.claude/settings.json` (outside this repo). SessionStart → `idle`, prompts and tool use → `working`, permission and question prompts → `needs`, Stop → `working` while background tasks or crons are still running, else `done`, SessionEnd → `clear`.
+- opencode: the plugin `tmux/opencode/agent-state.js`, linked into `~/.config/opencode/plugin/`. Plugin load → `idle`, a turn starts → `working`, a permission or question prompt → `needs`, answered → `working`, the turn ends (finished, failed or interrupted) → `done`. The background service (`opencode serve --service`) runs the plugin for every opencode TUI, so it looks up the pane of the TUI running in the session's directory, and leaves a directory with two opencode TUIs alone. It keeps the pane it found until that TUI exits or its pane closes, so a second TUI started later in the same directory is not noticed.
 
 ## Template protocol
 

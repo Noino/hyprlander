@@ -1,0 +1,13 @@
+[Unit]
+Description=Ask before killing the biggest memory user when RAM runs low, kill it once swap is nearly full too
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.config/hypr/scripts/mem-guard.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

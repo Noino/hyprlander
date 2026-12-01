@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# agent-state set <working|needs|done|idle> [--kind K] [--msg TEXT] | clear | seen <pane-or-window-id> | summary
+# agent and tmux hooks call this, so it swallows every tmux error and always exits 0 (contract: tmux/README.md)
+set -u
+
+shells=" bash zsh fish sh dash "
+now=${EPOCHSECONDS:-$(date +%s)}
+
+ids=() wins=() sessions=() actives=() states=() commands=()
+current_summary=""
+tmux_args=()
+
+# read splits on tabs and drops empty fields, so only the last one may be empty
+load() {
+    local out p w s a st cmd sum
+    out=$(tmux list-panes -a -F "#{pane_id}	#{window_id}	#{session_id}	#{window_active}	#{?@agent_state,#{@agent_state},-}	#{pane_current_command}	#{@agent_summary}" 2>/dev/null) || exit 0
+    while IFS=$'\t' read -r p w s a st cmd sum; do
+        ids+=("$p") wins+=("$w") sessions+=("$s") actives+=("$a")
+        states+=("$st") commands+=("$cmd")
+        current_summary=$sum
+    done <<< "$out"
+}
+
+index_of() {
+    local i
+    for i in "${!ids[@]}"; do
+        [[ ${ids[i]} == "$1" ]] && { echo "$i"; return 0; }
+    done
+    return 1
+}
+
+# tmux reads an argument ending in ";" as a command separator, so escape it
+arg() {
+    if [[ $1 == *';' ]]; then printf '%s\\;' "${1%;}"; else printf '%s' "$1"; fi
+}
+
+queue() {
+    (( ${#tmux_args[@]} )) && tmux_args+=(';')
+    tmux_args+=("$@")
+}
+
+# grouped sessions and linked windows list a pane once per session, so count each pane once
+flush() {
+    local i needs=0 done=0 summary=""
+    local -A counted=()
+    for i in "${!ids[@]}"; do
+        [[ -n ${counted[${ids[i]}]:-} ]] && continue
+        counted[${ids[i]}]=1
+        [[ $shells == *" ${commands[i]} "* ]] && continue
+        case ${states[i]} in
+            needs) needs=$((needs + 1)) ;;
+            done) done=$((done + 1)) ;;
+        esac
+    done
+    (( needs )) && summary+="#[fg=#eb6f92,bold]! $needs#[default] "
+    (( done )) && summary+="#[fg=#a6da95]✓ $done#[default] "
+    [[ $summary != "$current_summary" ]] && queue set-option -g @agent_summary "$summary"
+    (( ${#tmux_args[@]} )) && tmux "${tmux_args[@]}" >/dev/null 2>&1
+}
+
+declare -A watched=()
+
+# the window is on screen when it is the active window of a session a non-control client is attached to
+window_seen() {
+    local i s
+    for i in "${!ids[@]}"; do
+        [[ ${wins[i]} == "$1" && ${actives[i]} == 1 ]] || continue
+        s=${sessions[i]}
+        if [[ -z ${watched[$s]:-} ]]; then
+            watched[$s]=0
+            [[ $(tmux list-clients -t "$s" -F '#{client_control_mode}' 2>/dev/null) == *0* ]] && watched[$s]=1
+        fi
+        [[ ${watched[$s]} == 1 ]] && return 0
+    done
+    return 1
+}
+
+cmd_set() {
+    local state=${1:-} kind="" msg="" i
+    case $state in working|needs|done|idle) ;; *) exit 0 ;; esac
+    shift
+    while (( $# )); do
+        case $1 in
+            --kind) kind=${2:-}; shift 2 || shift ;;
+            --msg) msg=${2:-}; shift 2 || shift ;;
+            *) shift ;;
+        esac
+    done
+    [[ -n ${TMUX_PANE:-} ]] || exit 0
+    load
+    i=$(index_of "$TMUX_PANE") || exit 0
+
+    [[ $state == done ]] && window_seen "${wins[i]}" && state=idle
+
+    if [[ $state != "${states[i]}" ]]; then
+        queue set-option -p -t "$TMUX_PANE" @agent_state "$state"
+        queue set-option -p -t "$TMUX_PANE" @agent_since "$now"
+        states[i]=$state
+    fi
+    [[ -n $kind ]] && queue set-option -p -t "$TMUX_PANE" @agent_kind "$(arg "$kind")"
+    if [[ $state == needs && -n $msg ]]; then
+        msg=${msg//[$'\t\n\r']/ }
+        queue set-option -p -t "$TMUX_PANE" @agent_msg "$(arg "${msg:0:200}")"
+    else
+        queue set-option -p -u -t "$TMUX_PANE" @agent_msg
+    fi
+    flush
+}
+
+cmd_clear() {
+    local i o
+    [[ -n ${TMUX_PANE:-} ]] || exit 0
+    load
+    if i=$(index_of "$TMUX_PANE"); then
+        for o in @agent_state @agent_since @agent_msg @agent_kind; do
+            queue set-option -p -u -t "$TMUX_PANE" "$o"
+        done
+        states[i]=-
+    fi
+    flush
+}
+
+cmd_seen() {
+    local target=${1:-} i p
+    local -A done_panes=()
+    [[ -n $target ]] || exit 0
+    load
+    if [[ $target == %* ]]; then
+        i=$(index_of "$target") || exit 0
+        target=${wins[i]}
+    fi
+    for i in "${!ids[@]}"; do
+        [[ ${wins[i]} == "$target" && ${states[i]} == done ]] && done_panes[${ids[i]}]=1
+    done
+    if (( ${#done_panes[@]} )) && window_seen "$target"; then
+        for i in "${!ids[@]}"; do
+            [[ -n ${done_panes[${ids[i]}]:-} ]] && states[i]=idle
+        done
+        for p in "${!done_panes[@]}"; do
+            queue set-option -p -t "$p" @agent_state idle
+            queue set-option -p -t "$p" @agent_since "$now"
+        done
+    fi
+    flush
+}
+
+case ${1:-} in
+    set) shift; cmd_set "$@" ;;
+    clear) cmd_clear ;;
+    seen) cmd_seen "${2:-}" ;;
+    summary) load; flush ;;
+esac
+exit 0

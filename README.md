@@ -24,6 +24,17 @@ git checkout hypr_local_example -- dotconfig/hypr/conf.local.d/
 git restore --staged .
 ```
 
+## memory guard
+
+`mem-guard.service` watches memory so a runaway process can't take the whole session down:
+
+- free RAM under 8%: a notification names the biggest user (`alpha › DEV-1234: vitest uses 19.5 GB`) with Kill / Ignore
+- under 8% with swap 90% full, or under 2%: it kills that without asking and says what it killed
+- in a tmux pane only the command the agent started is killed, the agent keeps running
+- every kernel OOM kill gets a notification too, and Hyprland survives one (`OOMPolicy=continue`)
+
+`journalctl --user -u mem-guard` has the details, tests are in `dotconfig/hypr/scripts/tests/mem-guard.test.sh`.
+
 ## Acknowledgments
 
 Sources of inspiration

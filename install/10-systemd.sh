@@ -7,7 +7,8 @@ systemctl --user enable \
     hypridle.service \
     hyprpolkitagent.service \
     cliphist.service \
-    cliphist-images.service
+    cliphist-images.service \
+    mem-guard.service
 
 # The repo doubles as ~/.config/systemd when installed, so systemd creates
 # enablement symlinks inside it. Rewrite the repo-local ones as relative links
@@ -16,6 +17,7 @@ mkdir -p "$HOME/.config/systemd/user/graphical-session.target.wants" \
          "$HOME/.config/systemd/user/shutdown.target.wants" \
          "$HOME/.config/systemd/user/timers.target.wants"
 ln -sfn ../cliphist-images.service "$HOME/.config/systemd/user/graphical-session.target.wants/cliphist-images.service"
+ln -sfn ../mem-guard.service "$HOME/.config/systemd/user/graphical-session.target.wants/mem-guard.service"
 ln -sfn ../tmux-save.service "$HOME/.config/systemd/user/shutdown.target.wants/tmux-save.service"
 
 if compgen -G "/sys/class/power_supply/BAT*" > /dev/null; then
