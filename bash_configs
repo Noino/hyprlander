@@ -110,6 +110,8 @@ for i in {1..20}; do
 done
 
 export PATH="$HOME/hyprlander/tmux:$PATH"
+# the session (Hyprland, tmux) takes its PATH from a non-interactive login shell, which skips ~/.bashrc
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
 
 cam() {
   # Check if the camera device exists

@@ -15,6 +15,8 @@
 local MONITOR_SCALE    = 1
 local HYPRCURSOR_THEME = "Bibata-Modern-Ice"
 local HYPRCURSOR_SIZE  = 24
+local GTK_THEME        = "Adwaita-dark"
+local ICON_THEME       = "breeze-dark"
 
 local HOME             = os.getenv("HOME")
 local CONFIG_DIR       = (os.getenv("XDG_CONFIG_HOME") or (HOME .. "/.config")) .. "/hypr"
@@ -66,7 +68,10 @@ hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
 -- =============================================================================
 
 -- Runs on every config load (was `exec =`)
-hl.exec_cmd([[gsettings set org.gnome.desktop.interface gtk-theme "Breeze-Dark"]])
+hl.exec_cmd("gsettings set org.gnome.desktop.interface gtk-theme " .. GTK_THEME)
+hl.exec_cmd("gsettings set org.gnome.desktop.interface icon-theme " .. ICON_THEME)
+hl.exec_cmd("gsettings set org.gnome.desktop.interface cursor-theme " .. HYPRCURSOR_THEME)
+hl.exec_cmd("gsettings set org.gnome.desktop.interface cursor-size " .. tostring(HYPRCURSOR_SIZE))
 hl.exec_cmd([[gsettings set org.gnome.desktop.interface color-scheme "prefer-dark"]])
 
 -- Runs once at startup (was `exec-once =`)
