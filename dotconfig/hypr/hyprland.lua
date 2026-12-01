@@ -17,6 +17,7 @@ local HYPRCURSOR_THEME = "Bibata-Modern-Ice"
 local HYPRCURSOR_SIZE  = 24
 local GTK_THEME        = "Adwaita-dark"
 local ICON_THEME       = "breeze-dark"
+local UI_FONT          = "Noto Sans 11"
 
 local HOME             = os.getenv("HOME")
 local CONFIG_DIR       = (os.getenv("XDG_CONFIG_HOME") or (HOME .. "/.config")) .. "/hypr"
@@ -70,6 +71,7 @@ hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
 -- Runs on every config load (was `exec =`)
 hl.exec_cmd("gsettings set org.gnome.desktop.interface gtk-theme " .. GTK_THEME)
 hl.exec_cmd("gsettings set org.gnome.desktop.interface icon-theme " .. ICON_THEME)
+hl.exec_cmd("gsettings set org.gnome.desktop.interface font-name '" .. UI_FONT .. "'")
 hl.exec_cmd("gsettings set org.gnome.desktop.interface cursor-theme " .. HYPRCURSOR_THEME)
 hl.exec_cmd("gsettings set org.gnome.desktop.interface cursor-size " .. tostring(HYPRCURSOR_SIZE))
 hl.exec_cmd([[gsettings set org.gnome.desktop.interface color-scheme "prefer-dark"]])
@@ -83,9 +85,6 @@ hl.on("hyprland.start", function()
         "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE")
     hl.exec_cmd(
         "systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE QT_QPA_PLATFORMTHEME QT_STYLE_OVERRIDE")
-
-    -- agents
-    hl.exec_cmd("/usr/lib/pam_kwallet_init &")
 
     -- bluelight filter
     hl.exec_cmd("wlsunset -t2550 -T5500 -d1800 -S9:00 -s19:30 &")

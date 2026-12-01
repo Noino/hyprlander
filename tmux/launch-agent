@@ -1,9 +1,22 @@
 #!/usr/bin/env bash
-# launch-agent [session]  — start or resume AI agent; agent type via $AMUX_AI_AGENT (default: claude)
+# launch-agent [session]  — start or resume AI agent; agent type via $AMUX_AI_AGENT (default: claude, else opencode)
 # tmux names a pane after its foreground argv[0], and "bash" would read as an idle shell to tssi
 [[ -z ${AMUX_LAUNCH_AGENT:-} ]] && AMUX_LAUNCH_AGENT=1 exec -a launch-agent bash "$0" "$@"
 SESSION="${1:-}"
-AGENT="${AMUX_AI_AGENT:-claude}"
+AGENT="${AMUX_AI_AGENT:-}"
+if [[ -z $AGENT ]]; then
+  for candidate in claude opencode; do
+    command -v "$candidate" >/dev/null && { AGENT=$candidate; break; }
+  done
+fi
+if [[ -z $AGENT ]]; then
+  echo "launch-agent: neither claude nor opencode is installed; set AMUX_AI_AGENT for another agent" >&2
+  exit 1
+fi
+if ! command -v "$AGENT" >/dev/null; then
+  echo "launch-agent: $AGENT (from AMUX_AI_AGENT) is not installed" >&2
+  exit 1
+fi
 
 case "$AGENT" in
   claude)

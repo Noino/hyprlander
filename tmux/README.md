@@ -60,7 +60,8 @@ The generic `dev` template hook above can call out to whatever local dev-infra C
 ## AI agent (`launch-agent`)
 
 `launch-agent [session]` starts the configured AI agent with session resume support.
-Set `AMUX_AI_AGENT` to switch agents (default: `claude`).
+Set `AMUX_AI_AGENT` to switch agents. Without it, `launch-agent` uses `claude`, or `opencode` when claude is not
+installed, and prints an error when neither is.
 
 | Agent      | First run                              | Subsequent / resurrect              |
 |------------|----------------------------------------|-------------------------------------|
