@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 # tssi is optional, tmux.conf falls back to the nvim picker without it
-TSSI_VERSION=""
-TSSI_SHA256=""
+TSSI_VERSION="v0.1.0"
+TSSI_SHA256="a48190e3916e5e6cda5365de73dc152fdc91298534c04c7f0b3794de4076fcf7"
 TSSI_BASE_URL="${TSSI_BASE_URL:-https://github.com/Noino/tmux-session-swapper-improved/releases/download}"
 
 src_dir="${src_dir:-$(cd "$(dirname "$0")/.." && pwd)}"
