@@ -28,7 +28,7 @@ amux rm <name> [--force]    # smart teardown via template unload(); --force skip
 
 ## Layout: task
 
-Opens in `$PWD`. Worktree-aware:
+Opens where it's started (`prefix+c` uses the current pane's dir). Worktree-aware:
 
 - **Bare repo dir** → creates worktree `$TASK` (tries existing branch, else new from base), opens there
 - **Linked worktree dir** → opens in place
@@ -39,7 +39,11 @@ Opens in `$PWD`. Worktree-aware:
 | nvim   | nvim . \| launch-agent (vsplit) |
 | bash   | blank                           |
 
-On `amux rm`: guard checks for uncommitted/unpushed changes. If dir is a linked worktree (created or pre-existing and clean), tears it down. Native `tmux kill-session` bypasses all guards.
+The split only starts `launch-agent` when `amux task` runs at or under a dir in `AMUX_AGENT_DIRS` (colon-separated,
+e.g. `export AMUX_AGENT_DIRS="$HOME/work"` in `~/.bash_profile`). Elsewhere it stays a plain shell. Unset, the agent
+always starts.
+
+On `amux rm`: a worktree the task created is guarded for uncommitted/unpushed changes, then torn down. A worktree or repo it was only opened in stays, whoever owns it. Native `tmux kill-session` bypasses all guards.
 
 ## Layout: dev
 
@@ -81,6 +85,7 @@ installed, and prints an error when neither is.
 | `M-d`                                        | `amux rm` (smart teardown) in the background                               |
 | `M-D`                                        | `amux rm --force`, asks `y` first: uncommitted/unpushed work is lost       |
 | `M-x`                                        | raw `kill-session`, asks `y` first: worktrees are not cleaned up           |
+| `M-s`                                        | toggle the session order: by name, or most recently worked in first with each session's age |
 | PgUp/PgDn, wheel over the preview, End       | scroll the preview; scrolling up freezes it with history, End goes live    |
 | `M-←→↑↓`, click a split                      | focus a split of the preview; the wheel scrolls the split under the mouse  |
 | Esc, `C-c`, `C-g`                            | quit                                                                       |
@@ -160,4 +165,5 @@ unload() {
 
 - **tmux-continuum** auto-saves every 5 min, auto-restores on tmux server start
 - **systemd unit** `tmux-save.service` saves on graceful shutdown/reboot
+- **`last-worked`** (`tmux/last-worked`, linked to `~/.local/bin/last-worked` by `install/06-tssi.sh`) keeps tssi's recent order (`M-s`) across restarts. tmux resets every session's `session_activity` when the server starts, so the resurrect `post-save-all` hook writes each session's last-worked time to `~/.local/state/tmux/last-worked.tsv` (its activity, or a newer `working`/`needs`/`done` agent state change). The `post-restore-all` hook sets it back as the session option `@last_worked`, plus the global `@restored_at`; tssi uses `@last_worked` until the session sees activity again. A session that was already running when a restore starts keeps its own time. `M-s` remembers the order in the global `@tssi_sort` until the server stops.
 - Manual save: `prefix + C-s C-s` — manual restore: `prefix + C-s r`

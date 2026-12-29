@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 
 # tssi is optional, tmux.conf falls back to the nvim picker without it
-TSSI_VERSION="v0.1.0"
-TSSI_SHA256="a48190e3916e5e6cda5365de73dc152fdc91298534c04c7f0b3794de4076fcf7"
+TSSI_VERSION="v0.2.0"
+TSSI_SHA256="db4b8e42e5166b91127120e1822f7d05c29591d87d7bc34f6349a40af6fefe98"
 TSSI_BASE_URL="${TSSI_BASE_URL:-https://github.com/Noino/tmux-session-swapper-improved/releases/download}"
 
 src_dir="${src_dir:-$(cd "$(dirname "$0")/.." && pwd)}"
 
 mkdir -p ~/.local/bin
 ln -sfn "$src_dir/tmux/agent-state" ~/.local/bin/agent-state
+ln -sfn "$src_dir/tmux/last-worked" ~/.local/bin/last-worked
 mkdir -p ~/.config/opencode/plugin
 ln -sfn "$src_dir/tmux/opencode/agent-state.js" ~/.config/opencode/plugin/agent-state.js
 

@@ -135,6 +135,20 @@ amux_claim() {  # <session> <role> [worktree...]
   return $rc
 }
 
+# AMUX_AGENT_DIRS is colon-separated, unset starts agents everywhere
+amux_agent_allowed() {  # <dir> -> 0 when <dir> is at or under one of AMUX_AGENT_DIRS
+  [[ -z ${AMUX_AGENT_DIRS:-} ]] && return 0
+  local dir root roots
+  dir=$(realpath -m -- "$1")
+  IFS=: read -ra roots <<< "$AMUX_AGENT_DIRS"
+  for root in "${roots[@]}"; do
+    [[ -z $root ]] && continue
+    root=$(realpath -m -- "${root/#\~/$HOME}")
+    [[ $dir == "$root" || $dir == "$root"/* ]] && return 0
+  done
+  return 1
+}
+
 tmux_goto() {
   [[ -n "$TMUX" ]] && tmux switch-client -t "$1:" || tmux attach -t "$1:"
 }

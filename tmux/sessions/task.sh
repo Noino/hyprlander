@@ -28,8 +28,6 @@ load() {
       fi
     fi
     DIR="$worktree"
-  else
-    DIR="$HOME"
   fi
 
   tmux has-session -t "$TASK:" 2>/dev/null && tmux_goto "$TASK" && return
@@ -47,7 +45,7 @@ load() {
   fi
 
   tmux split-window -h -t "$TASK:main" -c "$DIR"
-  tmux send-keys -t "$TASK:main" "launch-agent $TASK" Enter
+  amux_agent_allowed "$DIR" && tmux send-keys -t "$TASK:main" "launch-agent $TASK" Enter
 
   tmux new-window -t "$TASK:" -n bash -c "$DIR"
 
@@ -63,13 +61,11 @@ unload() {
   # tmux lookup fails once the session is dead; fall back to the on-disk record
   [[ -z "$dir" ]] && dir=$(amux_state_get "$TASK" dir 2>/dev/null)
 
-  if [[ -n "$dir" ]]; then
-    guard_clean "$TASK" "$dir" || return 1
-  else
+  if [[ -z "$dir" ]]; then
     echo "  ! AMUX_DIR not recorded for '$TASK' — guard skipped, worktrees not cleaned" >&2
-  fi
-
-  if [[ -n "$dir" ]] && is_linked_worktree "$dir"; then
+  # a worktree the task was only opened in belongs to whoever claimed it
+  elif is_linked_worktree "$dir" && [[ "$(amux_owner_get "$dir" owner 2>/dev/null)" == "$TASK" ]]; then
+    guard_clean "$TASK" "$dir" || return 1
     local main_repo
     main_repo=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null)
     git -C "$main_repo" worktree remove "$dir" --force 2>/dev/null

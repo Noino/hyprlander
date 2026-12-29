@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# last-worked save | restore
+# carries each session's last-worked time across tmux restarts for tssi's recent order (contract: tmux/README.md)
+# tmux-resurrect hooks call this, so it swallows every tmux error and always exits 0
+set -u
+
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/tmux
+file=$state_dir/last-worked.tsv
+
+# saves the time tssi ranks each session by, see its README for the rule
+cmd_save() {
+    local restored out tmp
+    # mid-restore every session would save its restore time
+    [[ -n $(tmux show-options -gqv @resurrect-restoring 2>/dev/null) ]] && exit 0
+    restored=$(tmux show-options -gqv @restored_at 2>/dev/null)
+    out=$(tmux list-panes -a -F '#{session_activity}	#{@last_worked}	#{pane_current_command}	#{@agent_state}	#{@agent_since}	#{session_name}' 2>/dev/null) || exit 0
+    [[ -n $out ]] || exit 0
+    mkdir -p "$state_dir" 2>/dev/null || exit 0
+    tmp=$(mktemp "$file.XXXXXX" 2>/dev/null) || exit 0
+    awk -F'\t' -v restored="${restored:-0}" '
+        BEGIN { split("bash zsh fish sh dash", list, " "); for (i in list) shells[list[i]] = 1 }
+        {
+            name = $6
+            for (i = 7; i <= NF; i++) name = name "\t" $i
+            act = $1 + 0; saved = $2 + 0; cmd = $3; state = $4; since = $5 + 0
+            t = (saved > 0 && act <= restored + 0) ? saved : act
+            sub(/^-+/, "", cmd); sub(/.*\//, "", cmd)
+            if (!(cmd in shells) && (state == "working" || state == "needs" || state == "done") && since > t) t = since
+            if (!(name in best)) order[++n] = name
+            if (!(name in best) || t > best[name]) best[name] = t
+        }
+        END { for (i = 1; i <= n; i++) printf "%s\t%d\n", order[i], best[order[i]] }
+    ' <<< "$out" > "$tmp" && mv -f "$tmp" "$file" || rm -f "$tmp"
+    exit 0
+}
+
+cmd_restore() {
+    local start name ts created act
+    local -A saved=()
+    start=$(tmux show-options -gqv @resurrect-restoring 2>/dev/null)
+    [[ $start =~ ^[0-9]+$ ]] || start=0
+    if [[ -r $file ]]; then
+        while IFS=$'\t' read -r name ts; do
+            [[ -n $name && $ts =~ ^[0-9]+$ ]] && saved[$name]=$ts
+        done < "$file"
+    fi
+    while IFS=$'\t' read -r created act name; do
+        # a session that was already running keeps its own time
+        if (( created < start )); then ts=$act; else ts=${saved[$name]:-}; fi
+        [[ -n $ts ]] && tmux set-option -q -t "=$name:" @last_worked "$ts" 2>/dev/null
+    done < <(tmux list-sessions -F '#{session_created}	#{session_activity}	#{session_name}' 2>/dev/null)
+    tmux set-option -g @restored_at "${EPOCHSECONDS:-$(date +%s)}" 2>/dev/null
+    exit 0
+}
+
+case ${1:-} in
+    save) cmd_save ;;
+    restore) cmd_restore ;;
+    *) exit 0 ;;
+esac

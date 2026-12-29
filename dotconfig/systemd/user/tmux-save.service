@@ -5,8 +5,8 @@ Before=shutdown.target reboot.target halt.target
 
 [Service]
 Type=oneshot
-ExecStart=%h/.tmux/plugins/tmux-resurrect/scripts/save.sh
-Environment=TMUX_PLUGIN_MANAGER_PATH=%h/.tmux/plugins
+ExecStart=%h/.config/tmux/plugins/tmux-resurrect/scripts/save.sh
+Environment=TMUX_PLUGIN_MANAGER_PATH=%h/.config/tmux/plugins
 
 [Install]
 WantedBy=shutdown.target reboot.target halt.target
