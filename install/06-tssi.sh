@@ -10,6 +10,7 @@ src_dir="${src_dir:-$(cd "$(dirname "$0")/.." && pwd)}"
 mkdir -p ~/.local/bin
 ln -sfn "$src_dir/tmux/agent-state" ~/.local/bin/agent-state
 ln -sfn "$src_dir/tmux/last-worked" ~/.local/bin/last-worked
+ln -sfn "$src_dir/tmux/amux" ~/.local/bin/amux
 mkdir -p ~/.config/opencode/plugin
 ln -sfn "$src_dir/tmux/opencode/agent-state.js" ~/.config/opencode/plugin/agent-state.js
 

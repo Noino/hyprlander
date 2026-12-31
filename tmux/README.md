@@ -10,9 +10,16 @@ amux at <name>              # attach specific session, error if missing
 amux new                    # interactive: fzf template → template handles rest
 amux new <tmpl> [args...]   # use specific template, pass args directly to load()
 amux rm <name> [--force]    # smart teardown via template unload(); --force skips guard
+amux history                # list closed sessions, newest first
+amux history record <name>  # record a session as closed (the tmux.conf hook calls this)
+amux history reopen <name>  # rebuild a closed session where it was started
 ```
 
+`amux rm` only removes a worktree named after the session, and never one on its repo's default branch, even with `--force`. Anything else it would have touched stays and gets a `kept <path>` line.
+
 `prefix+c` opens `amux new` popup. `prefix+s` opens the session picker, `prefix+a` jumps to the next agent that needs you.
+
+The `session-closed` hook in `tmux.conf` runs `amux history record`, so every close is logged, however it happened. Only non-`basic` sessions with on-disk state are kept, for about a year, and sessions that are running again are hidden. `~/.local/bin/amux` is linked by `install/06-tssi.sh` so the hook can find it.
 
 ## Session resolution
 
@@ -24,6 +31,7 @@ amux rm <name> [--force]    # smart teardown via template unload(); --force skip
 ## Interactive new (`amux new`)
 
 1. fzf: pick template (`basic`, `task`, `dev`, any `*.sh` in sessions/ + sessions.local/)
+   Below the templates, closed sessions show as `↺ <name>` rows (`<template> · <role> · <age> ago`). Picking one runs `amux history reopen`.
 2. Template's `load()` handles the rest — name prompt, branch fzf, worktree setup
 
 ## Layout: task
@@ -47,15 +55,17 @@ On `amux rm`: a worktree the task created is guarded for uncommitted/unpushed ch
 
 ## Layout: dev
 
-Multi-repo worktree layout: one window per repo, each opened at a worktree for the same task/branch name, checked out (or created) across all of them together. Repo list and paths are project-specific — see `sessions.local/dev.sh` for the concrete example (gitignored; add your own project's repos there).
+Multi-repo worktree layout: every repo gets a worktree for the same task/branch name, checked out (or created) across all of them together, and one agent works across them from the project root. Repo list and paths are project-specific — see `sessions.local/dev.sh` for the concrete example (gitignored; add your own project's repos there).
 
-| Window       | Layout                                      |
-|--------------|---------------------------------------------|
-| <per repo>   | nvim . \| launch-agent (vsplit) — worktree  |
+| Window   | Layout                                               |
+|----------|------------------------------------------------------|
+| `agent`  | launch-agent — project root                          |
+| `repos`  | one split per repo — its worktree, or master if none |
+| `code`   | shell — project root                                 |
 
 A `dev` template can optionally kick off project-specific dev infra (e.g. a docker stack) as part of `load()`/`unload()` — again, project-specific; not part of the generic amux core.
 
-On `amux rm`: guards uncommitted/unpushed in all worktrees. Use `--force` to skip guard.
+On `amux rm`: guards uncommitted/unpushed in the worktrees it removes. Use `--force` to skip guard.
 
 ## Services
 
@@ -69,9 +79,15 @@ installed, and prints an error when neither is.
 
 | Agent      | First run                              | Subsequent / resurrect              |
 |------------|----------------------------------------|-------------------------------------|
-| `claude`   | `claude --name <session>`              | `claude --resume <session>`         |
+| `claude`   | `claude --name <session>`              | see the resume rules below          |
 | `opencode` | `opencode` + send-keys `/rename` dance | `opencode --session <session>`      |
 | other      | `exec $AMUX_AI_AGENT`                  | same                                |
+
+With `claude`, the session name defaults to the tmux session and the template comes from its `AMUX_TEMPLATE`, or from the recorded state when tmux-resurrect dropped the env.
+It looks for a conversation whose latest title is the session name in any folder under `${CLAUDE_CONFIG_DIR:-~/.claude}/projects` (newest per folder; folders that no
+longer exist are skipped with a note on stderr). One match resumes in its folder, several open an fzf (Esc starts
+nothing, `+ start new` starts a fresh one). With no match, `claude --name <session>` starts in the pane's folder, or
+for `task` in the `AMUX_AGENT_DIRS` root holding it.
 
 ## Session picker (`prefix+s`, tssi)
 
@@ -138,7 +154,7 @@ load()    # create session — called by amux new
 unload()  # teardown — called by amux rm
 ```
 
-Helpers via `lib.sh`: `tmux_goto`, `repo_default`, `pick_base`, `is_linked_worktree`, `check_git_clean`, `guard_clean`.
+Helpers via `lib.sh`: `tmux_goto`, `repo_default`, `pick_base`, `is_linked_worktree`, `check_git_clean`, `guard_clean`, `amux_worktree_removable`, `amux_worktree_remove`.
 
 ## Adding a session
 

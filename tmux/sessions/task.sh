@@ -65,11 +65,10 @@ unload() {
     echo "  ! AMUX_DIR not recorded for '$TASK' — guard skipped, worktrees not cleaned" >&2
   # a worktree the task was only opened in belongs to whoever claimed it
   elif is_linked_worktree "$dir" && [[ "$(amux_owner_get "$dir" owner 2>/dev/null)" == "$TASK" ]]; then
-    guard_clean "$TASK" "$dir" || return 1
-    local main_repo
-    main_repo=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null)
-    git -C "$main_repo" worktree remove "$dir" --force 2>/dev/null
-    git -C "$main_repo" worktree prune 2>/dev/null
+    if amux_worktree_removable "$TASK" "$dir"; then
+      guard_clean "$TASK" "$dir" || return 1
+    fi
+    amux_worktree_remove "$TASK" "$dir"
   fi
 
   kill_session_safely "$TASK"

@@ -43,6 +43,62 @@ amux_state_clear() {  # <task>
   return 0
 }
 
+AMUX_HISTORY="$AMUX_STATE/closed-sessions.tsv"
+AMUX_HISTORY_KEEP=$((365 * 86400))
+
+amux_origin_of() {  # <task> -> where the task was started from, empty if unknown
+  local task="$1" origin dir parent
+  if origin=$(amux_state_get "$task" origin) && [[ -n $origin ]]; then
+    printf '%s\n' "$origin"
+  elif dir=$(amux_state_get "$task" dir) && [[ -n $dir ]]; then
+    parent=$(dirname -- "$dir")
+    if [[ $(git -C "$parent" rev-parse --is-bare-repository 2>/dev/null) == true ]]; then
+      printf '%s\n' "$parent"
+    else
+      printf '%s\n' "$dir"
+    fi
+  fi
+  return 0
+}
+
+amux_history_record() {  # <name> -> appends to the history and prunes old lines
+  local name="$1" template role origin now tmp
+  template=$(amux_state_get "$name" template) || return 0
+  [[ -z $template || $template == basic ]] && return 0
+  role=$(amux_state_get "$name" role) || role=
+  origin=$(amux_origin_of "$name")
+  now=$(date +%s)
+  mkdir -p "$(dirname "$AMUX_HISTORY")" || return 0
+  (
+    flock 9
+    printf '%s\t%s\t%s\t%s\t%s\n' "$now" "$name" "$template" "$origin" "$role" >> "$AMUX_HISTORY"
+    tmp=$(mktemp "$AMUX_HISTORY.XXXXXX") || exit 0
+    awk -F'\t' -v min=$((now - AMUX_HISTORY_KEEP)) '$1 >= min' "$AMUX_HISTORY" > "$tmp" \
+      && mv "$tmp" "$AMUX_HISTORY" || rm -f "$tmp"
+  ) 9> "$AMUX_HISTORY.lock"
+  return 0
+}
+
+amux_history_list() {  # -> history lines newest first, one per name, minus running sessions
+  [[ -f $AMUX_HISTORY ]] || return 0
+  local now running
+  now=$(date +%s)
+  running=$(tmux list-sessions -F '#{session_name}' 2>/dev/null)
+  sort -t $'\t' -k1,1nr "$AMUX_HISTORY" | awk -F'\t' -v min=$((now - AMUX_HISTORY_KEEP)) -v running="$running" '
+    BEGIN { n = split(running, r, "\n"); for (i = 1; i <= n; i++) skip[r[i]] = 1 }
+    $1 >= min && !($2 in skip) && !($2 in seen) { seen[$2] = 1; print }'
+  return 0
+}
+
+amux_age() {  # <seconds> -> now, <n>m, <n>h or <n>d
+  local s="$1"
+  if (( s < 60 )); then echo now
+  elif (( s < 3600 )); then echo "$((s / 60))m"
+  elif (( s < 86400 )); then echo "$((s / 3600))h"
+  else echo "$((s / 86400))d"
+  fi
+}
+
 amux_role_normalize() {  # <letter|name> -> full role name on stdout; 1 if invalid
   local in; in=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
   case "$in" in
@@ -128,6 +184,7 @@ amux_claim() {  # <session> <role> [worktree...]
   local session="$1" role="$2" wt rc=0
   shift 2
   amux_role_set "$session" "$role" || return 1
+  [[ -n ${AMUX_ORIGIN:-} ]] && amux_state_set "$session" origin "$AMUX_ORIGIN"
   role=$(amux_role_normalize "$role")
   for wt in "$@"; do
     amux_owner_write "$wt" "$session" "$role" || rc=1
@@ -136,7 +193,7 @@ amux_claim() {  # <session> <role> [worktree...]
 }
 
 # AMUX_AGENT_DIRS is colon-separated, unset starts agents everywhere
-amux_agent_allowed() {  # <dir> -> 0 when <dir> is at or under one of AMUX_AGENT_DIRS
+amux_agent_root() {  # <dir> -> prints the AMUX_AGENT_DIRS root <dir> is at or under, else nothing
   [[ -z ${AMUX_AGENT_DIRS:-} ]] && return 0
   local dir root roots
   dir=$(realpath -m -- "$1")
@@ -144,9 +201,14 @@ amux_agent_allowed() {  # <dir> -> 0 when <dir> is at or under one of AMUX_AGENT
   for root in "${roots[@]}"; do
     [[ -z $root ]] && continue
     root=$(realpath -m -- "${root/#\~/$HOME}")
-    [[ $dir == "$root" || $dir == "$root"/* ]] && return 0
+    [[ $dir == "$root" || $dir == "$root"/* ]] && { printf '%s\n' "$root"; return 0; }
   done
-  return 1
+  return 0
+}
+
+amux_agent_allowed() {  # <dir> -> 0 when <dir> is at or under one of AMUX_AGENT_DIRS
+  [[ -z ${AMUX_AGENT_DIRS:-} ]] && return 0
+  [[ -n $(amux_agent_root "$1") ]]
 }
 
 tmux_goto() {
@@ -206,6 +268,42 @@ is_linked_worktree() {
   gitdir=$(git -C "$dir" rev-parse --git-dir 2>/dev/null) || return 1
   common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null)
   [[ "$gitdir" != "$common" ]]
+}
+
+# bare clones have no origin/HEAD, so the repo's own HEAD counts as default too
+amux_default_branches() {  # <worktree> -> the repo's default branch names, one per line
+  local common
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  git -C "$common" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||'
+  git -C "$common" symbolic-ref --short HEAD 2>/dev/null
+}
+
+# other sessions sit in default branch worktrees and fall back to them
+amux_worktree_removable() {  # <session> <worktree> -> 0 when it is named after <session> and not on a default branch
+  local session="$1" wt="$2" top branch d
+  [[ -n "$session" && "$wt" == */"$session" ]] || return 1
+  is_linked_worktree "$wt" || return 1
+  top=$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null) || return 1
+  [[ "$top" == "$(cd "$wt" && pwd -P)" ]] || return 1
+  branch=$(git -C "$wt" branch --show-current 2>/dev/null)
+  while IFS= read -r d; do
+    [[ -n "$d" && ( "$d" == "$branch" || "$d" == "$session" ) ]] && return 1
+  done < <(amux_default_branches "$wt")
+  return 0
+}
+
+amux_worktree_remove() {  # <session> <worktree>; keeps anything amux_worktree_removable refuses
+  local top common
+  [[ -e "$2" ]] || return 0
+  if ! amux_worktree_removable "$1" "$2"; then
+    echo "  kept $2: amux rm only removes $1's own worktree, never a default branch" >&2
+    return 0
+  fi
+  top=$(git -C "$2" rev-parse --show-toplevel)
+  common=$(git -C "$2" rev-parse --path-format=absolute --git-common-dir)
+  # always the full path: git matches a bare name against any worktree ending in it
+  git -C "$common" worktree remove "$top" --force 2>/dev/null
+  git -C "$common" worktree prune 2>/dev/null
 }
 
 # check_git_clean <dir> <label>  — returns 1 and prints warning if dirty/unpushed

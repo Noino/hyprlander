@@ -64,8 +64,16 @@ case "$1" in
     shift
     TMPL="${1:-}"
     if [[ -z "$TMPL" ]]; then
-      TMPL=$(list_templates | fzf --prompt="  " --border-label=" new session · pick template " --height=100%)
-      [[ -z "$TMPL" ]] && exit 0
+      picked=$({
+        list_templates
+        "$0" history rows
+      } | fzf --prompt="  " --delimiter=$'\t' --border-label=" new session · pick a template or reopen " --height=100%)
+      [[ -z "$picked" ]] && exit 0
+      if [[ "$picked" == "↺ "* ]]; then
+        picked="${picked#↺ }"
+        exec "$0" history reopen "${picked%%$'\t'*}"
+      fi
+      TMPL="$picked"
     else
       shift
     fi
@@ -81,8 +89,35 @@ case "$1" in
       role_full=$(amux_role_normalize "$AMUX_ROLE") || { echo "invalid role: $AMUX_ROLE"; exit 1; }
       export AMUX_ROLE="$role_full"
     fi
+    export AMUX_ORIGIN="$PWD"
     source "$script"
     load "$@"
+    ;;
+  history)
+    case "${2:-}" in
+      "") amux_history_list ;;
+      rows)
+        # unit separator keeps empty fields from collapsing, as tab would under read
+        while IFS=$'\037' read -r ts hname htmpl _ hrole; do
+          printf '↺ %s\t%s · %s · %s ago\n' "$hname" "$htmpl" "$hrole" "$(amux_age $(( $(date +%s) - ts )))"
+        done < <(amux_history_list | tr '\t' '\037')
+        ;;
+      record)
+        [[ -z "${3:-}" ]] && echo "usage: amux history record <name>" && exit 1
+        amux_history_record "$3"
+        ;;
+      reopen)
+        [[ -z "${3:-}" ]] && echo "usage: amux history reopen <name>" && exit 1
+        IFS=$'\037' read -r _ hname htmpl horigin hrole < <(amux_history_list | awk -F'\t' -v n="$3" '$2 == n { print; exit }' | tr '\t' '\037')
+        [[ -z "$hname" ]] && echo "amux: no closed session: $3" >&2 && exit 1
+        if [[ -n "$horigin" ]]; then
+          [[ -d "$horigin" ]] || { echo "amux: folder gone: $horigin" >&2; exit 1; }
+          cd "$horigin" || exit 1
+        fi
+        AMUX_ROLE="$hrole" exec "$0" new "$htmpl" "$hname"
+        ;;
+      *) echo "usage: amux history [record <name> | reopen <name>]"; exit 1 ;;
+    esac
     ;;
   rm)
     TASK=""; TEMPLATE_OVERRIDE=""
@@ -117,6 +152,7 @@ case "$1" in
     if [[ -n "$script" ]]; then
       source "$script"
       if unload "$TASK"; then
+        amux_history_record "$TASK"
         amux_state_clear "$TASK"
       else
         exit 1   # guard refused; keep state so a --force retry still knows the template
@@ -147,6 +183,9 @@ case "$1" in
     ;;
   *)
     echo "usage: amux [at <name>] [new [<tmpl> [args...]]] [rm <name> [--force] [--template <tmpl>]]"
+    echo "       amux history                 list closed sessions, newest first"
+    echo "       amux history record <name>   record a session as closed"
+    echo "       amux history reopen <name>   rebuild a closed session where it was started"
     echo "       amux role                    show the current session's role"
     echo "       amux role <role>             set the current session's role (inside tmux only)"
     echo "       amux role <session> <role>   set a named session's role"

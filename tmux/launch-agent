@@ -18,9 +18,82 @@ if ! command -v "$AGENT" >/dev/null; then
   exit 1
 fi
 
+source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/lib.sh"
+
+# prints "<mtime>\t<id>\t<folder>\t<title>" per conversation titled <name>, newest per folder
+claude_matches() {  # <name>
+  local name="$1" projects needle file id folder title mtime fields
+  projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+  needle=$(jq -nr --arg n "$name" '$n | @json')
+  grep -lF "\"customTitle\":$needle" "$projects"/*/*.jsonl 2>/dev/null | while read -r file; do
+    # one pass: latest custom title, first cwd, latest ai title
+    mapfile -t fields < <(jq -nr 'reduce inputs as $l ({};
+        (if $l.type == "custom-title" then .t = $l.customTitle else . end)
+        | (if .c == null and $l.cwd != null then .c = $l.cwd else . end)
+        | (if $l.type == "ai-title" and $l.aiTitle != null then .a = $l.aiTitle else . end))
+      | (.t, .c, .a) | tostring | gsub("[\n\t]"; " ")' "$file")
+    [[ ${fields[0]} == "$name" ]] || continue
+    id=$(basename "$file" .jsonl)
+    folder=${fields[1]}
+    [[ -n $folder && $folder != null ]] || continue
+    if [[ ! -d $folder ]]; then
+      echo "launch-agent: $name last ran in $folder, which is gone" >&2
+      continue
+    fi
+    title=${fields[2]}
+    [[ $title == null ]] && title=
+    mtime=$(stat -c %Y "$file")
+    printf '%s\t%s\t%s\t%s\n' "$mtime" "$id" "$folder" "$title"
+  done | sort -t $'\t' -k1,1nr | awk -F'\t' '!seen[$3]++'
+}
+
+start_new() {  # <name> <template>
+  local dir="$PWD" root
+  if [[ $2 == task ]]; then
+    root=$(amux_agent_root "$PWD")
+    [[ -n $root ]] && dir=$root
+  fi
+  cd "$dir" && claude --name "$1"
+}
+
+launch_claude() {
+  local name="$SESSION" template rows count mtime id folder title pick
+  if [[ -z $name ]]; then
+    if [[ -z ${TMUX:-} ]]; then
+      echo "launch-agent: not inside tmux, name a session: launch-agent <session>" >&2
+      exit 1
+    fi
+    name=$(tmux display-message -p '#S')
+  fi
+  template=$(tmux show-environment -t "$name:" AMUX_TEMPLATE 2>/dev/null)
+  template=${template#AMUX_TEMPLATE=}
+  [[ $template == -AMUX_TEMPLATE ]] && template=
+  # resurrect does not restore the session env, so fall back to the recorded state
+  [[ -z $template ]] && template=$(amux_state_get "$name" template 2>/dev/null)
+  rows=$(claude_matches "$name")
+  count=$(grep -c . <<< "$rows")
+  if (( count == 0 )); then
+    start_new "$name" "$template"
+  elif (( count == 1 )); then
+    IFS=$'\t' read -r mtime id folder title <<< "$rows"
+    cd "$folder" && claude --resume "$id"
+  else
+    pick=$({
+      while IFS=$'\t' read -r mtime id folder title; do
+        printf '%s\t%s\t%s ago  %s  %s\n' "$id" "$folder" "$(amux_age $(( $(date +%s) - mtime )))" "${folder/#"$HOME"/\~}" "$title"
+      done <<< "$rows"
+      printf '\t\t+ start new\n'
+    } | fzf --delimiter $'\t' --with-nth 3 --prompt "resume $name > ")
+    [[ -z $pick ]] && return 0
+    id=$(cut -f1 <<< "$pick")
+    folder=$(cut -f2 <<< "$pick")
+    if [[ -z $id ]]; then start_new "$name" "$template"; else cd "$folder" && claude --resume "$id"; fi
+  fi
+}
+
 case "$AGENT" in
   claude)
-    claude --resume "$SESSION" 2>/dev/null || claude --name "$SESSION"
+    launch_claude
     ;;
   opencode)
     if [[ -n "$SESSION" ]] && ! opencode --session "$SESSION" 2>/dev/null; then
